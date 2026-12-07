@@ -1,0 +1,630 @@
+---
+title: "Homework 5"
+author: "Qi He"
+format:
+  html:
+    self-contained: true
+editor: visual
+---
+
+
+
+## GitHub repository: <https://github.com/Qi-He1/stats506-hw5>
+
+## **Problem 1: Rcpp - Sample Skewness**
+
+**a.**
+
+
+
+```{r}
+library(Rcpp)
+library(microbenchmark)
+library(tibble)
+```
+
+```{r}
+R_skewness <- function(x) {
+  n <- length(x)
+  x_bar <- sum(x) / n
+  
+  m2 <- sum((x - x_bar)^2) / n
+  m3 <- sum((x - x_bar)^3) / n
+  
+  m3 / m2^(3 / 2)
+}
+```
+
+```{r}
+library(Rcpp)
+
+cppFunction("
+double C_skewness(NumericVector v) {
+  
+  int n = v.length();
+  
+  // Calculate the mean
+  double mean_x = 0;
+  for (int i = 0; i < n; ++i) {
+    mean_x += v[i];
+  }
+  mean_x /= n;
+  
+  // Calculate the second and third central moments
+  double m2 = 0;
+  double m3 = 0;
+  
+  for (int i = 0; i < n; ++i) {
+    double deviation = v[i] - mean_x;
+    m2 += deviation * deviation;
+    m3 += deviation * deviation * deviation;
+  }
+  
+  m2 /= n;
+  m3 /= n;
+  
+  return(m3 / pow(m2, 1.5));
+}
+")
+```
+
+
+
+**b.**
+
+
+
+```{r}
+R_skewness <- function(x) {
+  
+  n <- length(x)
+  
+  # Calculate the mean
+  mean_x <- sum(x) / n
+  
+  # Calculate the second and third central moments
+  m2 <- sum((x - mean_x)^2) / n
+  m3 <- sum((x - mean_x)^3) / n
+  
+  # Calculate skewness
+  m3 / m2^(3 / 2)
+}
+```
+
+
+
+**c.**
+
+
+
+```{r}
+set.seed(506)
+
+x <- rnorm(1000)
+
+C_result <- C_skewness(x)
+R_result <- R_skewness(x)
+
+C_result
+R_result
+
+all.equal(
+  C_result,
+  R_result,
+  tolerance = 1e-10
+)
+```
+
+
+
+The C++ and R functions produced the same sample skewness.
+
+**d.**
+
+
+
+```{r}
+library(microbenchmark)
+library(tibble)
+
+set.seed(506)
+
+x_1000 <- rnorm(1000)
+x_100000 <- rnorm(100000)
+x_1000000 <- rnorm(1000000)
+
+benchmark_1000 <- microbenchmark(
+  C_skewness(x_1000),
+  R_skewness(x_1000),
+  times = 100
+)
+
+benchmark_100000 <- microbenchmark(
+  C_skewness(x_100000),
+  R_skewness(x_100000),
+  times = 100
+)
+
+benchmark_1000000 <- microbenchmark(
+  C_skewness(x_1000000),
+  R_skewness(x_1000000),
+  times = 100
+)
+```
+
+```{r}
+benchmark_results <- tibble(
+  vector_length = c(1000, 100000, 1000000),
+  C_median_ms = c(
+    median(benchmark_1000$time[
+      benchmark_1000$expr == "C_skewness(x_1000)"
+    ]) / 1e6,
+    median(benchmark_100000$time[
+      benchmark_100000$expr == "C_skewness(x_100000)"
+    ]) / 1e6,
+    median(benchmark_1000000$time[
+      benchmark_1000000$expr == "C_skewness(x_1000000)"
+    ]) / 1e6
+  ),
+  R_median_ms = c(
+    median(benchmark_1000$time[
+      benchmark_1000$expr == "R_skewness(x_1000)"
+    ]) / 1e6,
+    median(benchmark_100000$time[
+      benchmark_100000$expr == "R_skewness(x_100000)"
+    ]) / 1e6,
+    median(benchmark_1000000$time[
+      benchmark_1000000$expr == "R_skewness(x_1000000)"
+    ]) / 1e6
+  )
+)
+
+benchmark_results
+```
+
+
+
+**e.**
+
+The C++ implementation was faster than the R implementation for all vector lengths. The advantage of C++ increased as the vector length increased. For a vector of length 1,000,000, the C++ function took about 1.65 milliseconds, compared with 78.53 milliseconds for the R function.
+
+## **Problem 2 - Expanding on `waldCI`**
+
+**a.**
+
+
+
+```{r}
+source("waldCI.R")
+```
+
+```{r}
+setClass(
+  "bootstrapWaldCI",
+  contains = "waldCI",
+  slots = c(
+    data = "ANY",
+    statistic = "function",
+    reps = "numeric",
+    boot_values = "numeric",
+    compute = "character"
+  )
+)
+```
+
+```{r}
+.bootstrap <- function(statistic, data, reps, compute = "serial") {
+
+  n <- nrow(data)
+
+  one_boot <- function(i) {
+    index <- sample(seq_len(n), n, replace = TRUE)
+    statistic(data[index, , drop = FALSE])
+  }
+
+  if (compute == "serial") {
+    return(vapply(seq_len(reps), one_boot, numeric(1)))
+  }
+
+  cl <- parallel::makeCluster(2)
+  on.exit(parallel::stopCluster(cl), add = TRUE)
+
+  parallel::clusterExport(
+    cl,
+    c("data", "n", "statistic", "one_boot"),
+    envir = environment()
+  )
+
+  unlist(parallel::parLapply(cl, seq_len(reps), one_boot))
+}
+```
+
+```{r}
+makeBootstrapCI <- function(statistic,
+                            data,
+                            reps = 1000,
+                            level = 0.95,
+                            compute = "serial") {
+
+  stopifnot(is.function(statistic))
+  stopifnot(reps > 0, reps == as.integer(reps))
+  stopifnot(level > 0, level < 1)
+  stopifnot(compute %in% c("serial", "parallel"))
+
+  boot_values <- .bootstrap(
+    statistic = statistic,
+    data = data,
+    reps = reps,
+    compute = compute
+  )
+
+  new(
+    "bootstrapWaldCI",
+    level = level,
+    mean = statistic(data),
+    sterr = sd(boot_values),
+    data = data,
+    statistic = statistic,
+    reps = reps,
+    boot_values = boot_values,
+    compute = compute
+  )
+}
+```
+
+```{r}
+rebootstrap <- function(object) {
+
+  stopifnot(is(object, "bootstrapWaldCI"))
+
+  makeBootstrapCI(
+    statistic = object@statistic,
+    data = object@data,
+    reps = object@reps,
+    level = object@level,
+    compute = object@compute
+  )
+}
+```
+
+
+
+**b.**
+
+
+
+```{r}
+ci1 <- makeBootstrapCI(
+  statistic = function(x) mean(x$y),
+  data = ggplot2::diamonds,
+  reps = 1000
+)
+
+ci1
+rebootstrap(ci1)
+```
+
+```{r}
+serial_time <- system.time(
+  makeBootstrapCI(
+    statistic = function(x) mean(x$y),
+    data = ggplot2::diamonds,
+    reps = 1000,
+    compute = "serial"
+  )
+)
+
+parallel_time <- system.time(
+  makeBootstrapCI(
+    statistic = function(x) mean(x$y),
+    data = ggplot2::diamonds,
+    reps = 1000,
+    compute = "parallel"
+  )
+)
+
+data.frame(
+  Method = c("Serial", "Parallel"),
+  User = c(serial_time["user.self"],
+           parallel_time["user.self"]),
+  System = c(serial_time["sys.self"],
+             parallel_time["sys.self"]),
+  Elapsed = c(serial_time["elapsed"],
+              parallel_time["elapsed"])
+)
+```
+
+
+
+In this Windows environment, the serial method performed better for this task. Its elapsed time was 6.09 seconds, compared with 24.37 seconds for the parallel method.
+
+**c.**
+
+
+
+```{r}
+dispCoef <- function(data) {
+
+  model <- lm(
+    mpg ~ cyl + disp + wt,
+    data = data
+  )
+
+  coef(model)[["disp"]]
+}
+```
+
+```{r}
+ci2 <- makeBootstrapCI(
+  statistic = dispCoef,
+  data = mtcars,
+  reps = 1000,
+  compute = "serial"
+)
+
+ci2
+```
+
+```{r}
+rebootstrap(ci2)
+```
+
+```{r}
+serial_time <- system.time(
+  makeBootstrapCI(
+    statistic = dispCoef,
+    data = mtcars,
+    reps = 1000,
+    compute = "serial"
+  )
+)
+
+parallel_time <- system.time(
+  makeBootstrapCI(
+    statistic = dispCoef,
+    data = mtcars,
+    reps = 1000,
+    compute = "parallel"
+  )
+)
+
+data.frame(
+  Method = c("Serial", "Parallel"),
+  User = c(
+    serial_time["user.self"],
+    parallel_time["user.self"]
+  ),
+  System = c(
+    serial_time["sys.self"],
+    parallel_time["sys.self"]
+  ),
+  Elapsed = c(
+    serial_time["elapsed"],
+    parallel_time["elapsed"]
+  )
+)
+```
+
+
+
+In this run, the parallel method was slightly faster than the serial method, with elapsed times of 0.69 and 0.72 seconds, respectively. However, the difference was minimal and may vary across runs because of system conditions and parallel-processing overhead.
+
+## **Problem 3 - Large data**
+
+**a.**
+
+
+
+```{r}
+source("ps06q3.R")
+```
+
+```{r}
+library(dplyr)
+library(lme4)
+library(ggplot2)
+
+
+model_data <- df %>%
+  group_by(country) %>%
+  mutate(
+    prior_gpa_z = as.numeric(scale(prior_gpa)),
+    forum_posts_z = as.numeric(scale(forum_posts)),
+    quiz_attempts_z = as.numeric(scale(quiz_attempts))
+  ) %>%
+  ungroup()
+
+country_names <- unique(model_data$country)
+```
+
+```{r}
+fit_country_model <- function(country_name) {
+
+  country_data <- model_data %>%
+    filter(country == country_name)
+
+  timing <- system.time(
+    fitted_model <- glmer(
+      completed_course ~
+        prior_gpa_z +
+        forum_posts_z +
+        quiz_attempts_z +
+        (1 | device_type),
+      data = country_data,
+      family = binomial()
+    )
+  )
+
+  list(
+    model = fitted_model,
+    timing = timing
+  )
+}
+```
+
+```{r}
+model_results <- lapply(
+  country_names,
+  fit_country_model
+)
+
+names(model_results) <- country_names
+```
+
+```{r}
+model_times <- data.frame(
+  Country = country_names,
+  User = unname(sapply(
+    model_results,
+    function(x) x$timing["user.self"]
+  )),
+  System = unname(sapply(
+    model_results,
+    function(x) x$timing["sys.self"]
+  )),
+  Elapsed = unname(sapply(
+    model_results,
+    function(x) x$timing["elapsed"]
+  ))
+)
+
+model_times
+```
+
+```{r}
+forum_results <- data.frame(
+  Country = country_names,
+  Estimate = sapply(
+    model_results,
+    function(x) fixef(x$model)["forum_posts_z"]
+  ),
+  Std_Error = sapply(
+    model_results,
+    function(x) {
+      coef(summary(x$model))[
+        "forum_posts_z",
+        "Std. Error"
+      ]
+    }
+  )
+)
+
+forum_results
+```
+
+```{r}
+forum_results$Lower <- forum_results$Estimate -
+  1.96 * forum_results$Std_Error
+
+forum_results$Upper <- forum_results$Estimate +
+  1.96 * forum_results$Std_Error
+
+ggplot(
+  forum_results,
+  aes(
+    x = Estimate,
+    y = Country
+  )
+) +
+  geom_errorbar(
+    aes(
+      xmin = Lower,
+      xmax = Upper
+    ),
+    orientation = "y",
+    width = 0.2
+  ) +
+  geom_point(size = 3) +
+  coord_cartesian(
+    xlim = c(0.12, 0.22)
+  ) +
+  labs(
+    title = "Estimated Effect of Forum Posts by Country",
+    x = "Coefficient for Standardized Forum Posts",
+    y = "Country"
+  ) +
+  theme_minimal()
+```
+
+
+
+**b.**
+
+
+
+```{r}
+library(future)
+library(future.apply)
+
+plan(
+  multisession,
+  workers = length(country_names)
+)
+```
+
+```{r}
+country_data_list <- split(
+  model_data,
+  model_data$country
+)
+
+parallel_time <- system.time({
+
+  parallel_results <- future_lapply(
+    country_data_list,
+    function(country_data) {
+
+      glmer(
+        completed_course ~
+          prior_gpa_z +
+          forum_posts_z +
+          quiz_attempts_z +
+          (1 | device_type),
+        data = country_data,
+        family = binomial()
+      )
+    }
+  )
+})
+```
+
+```{r}
+plan(sequential)
+```
+
+```{r}
+data.frame(
+  Method = "Parallel",
+  User = unname(parallel_time["user.self"]),
+  System = unname(parallel_time["sys.self"]),
+  Elapsed = unname(parallel_time["elapsed"])
+)
+```
+
+```{r}
+parallel_results <- parallel_results[country_names]
+
+serial_coef <- sapply(
+  model_results,
+  function(x) fixef(x$model)["forum_posts_z"]
+)
+
+parallel_coef <- sapply(
+  parallel_results,
+  function(x) fixef(x)["forum_posts_z"]
+)
+
+comparison <- data.frame(
+  Country = country_names,
+  Serial = unname(serial_coef),
+  Parallel = unname(parallel_coef),
+  Difference = unname(parallel_coef - serial_coef)
+)
+
+comparison
+```
+
+
+
+The parallel implementation reduced the total running time of the six models. The serial models required approximately 912.62 seconds in total, whereas the parallel implementation required 509.2 seconds. The coefficient comparison shows that the serial and parallel estimates were identical for all six countries, with differences equal to zero.
+
