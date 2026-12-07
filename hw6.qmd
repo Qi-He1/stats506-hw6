@@ -1,5 +1,5 @@
 ---
-title: "Homework 5"
+title: "Homework 6"
 author: "Qi He"
 format:
   html:
@@ -7,7 +7,7 @@ format:
 editor: visual
 ---
 
-## GitHub repository: <https://github.com/Qi-He1/stats506-hw5>
+## GitHub repository: <https://github.com/Qi-He1/stats506-hw6>
 
 ## **Problem 1: Rcpp - Sample Skewness**
 
@@ -20,20 +20,10 @@ library(tibble)
 ```
 
 ```{r}
-R_skewness <- function(x) {
-  n <- length(x)
-  x_bar <- sum(x) / n
-  
-  m2 <- sum((x - x_bar)^2) / n
-  m3 <- sum((x - x_bar)^3) / n
-  
-  m3 / m2^(3 / 2)
-}
-```
-
-```{r}
-library(Rcpp)
-
+#' Compute sample skewness using C++
+#'
+#' @param v A numeric vector.
+#' @return The sample skewness of `v`.
 cppFunction("
 double C_skewness(NumericVector v) {
   
@@ -67,18 +57,17 @@ double C_skewness(NumericVector v) {
 **b.**
 
 ```{r}
+#' Compute sample skewness using R
+#'
+#' @param x A numeric vector.
+#' @return The sample skewness of `x`.
 R_skewness <- function(x) {
-  
   n <- length(x)
+  x_bar <- sum(x) / n
   
-  # Calculate the mean
-  mean_x <- sum(x) / n
+  m2 <- sum((x - x_bar)^2) / n
+  m3 <- sum((x - x_bar)^3) / n
   
-  # Calculate the second and third central moments
-  m2 <- sum((x - mean_x)^2) / n
-  m3 <- sum((x - mean_x)^3) / n
-  
-  # Calculate skewness
   m3 / m2^(3 / 2)
 }
 ```
@@ -168,17 +157,24 @@ benchmark_results
 
 **e.**
 
-The C++ implementation was faster than the R implementation for all vector lengths. The advantage of C++ increased as the vector length increased. For a vector of length 1,000,000, the C++ function took about 1.65 milliseconds, compared with 78.53 milliseconds for the R function.
+The C++ implementation was faster than the R implementation for all vector lengths. The absolute time difference increased as the vector length increased.
 
 ## **Problem 2 - Expanding on `waldCI`**
 
 **a.**
 
 ```{r}
+# waldCI class and methods from the Problem Set 5 solutions, Problem 1
 source("waldCI.R")
 ```
 
 ```{r}
+#' Class for bootstrap confidence intervals
+#' @slot data Original data
+#' @slot statistic Function used to calculate the statistic
+#' @slot reps Number of bootstrap repetitions
+#' @slot boot_values Bootstrap statistic values
+#' @slot compute Computational method
 setClass(
   "bootstrapWaldCI",
   contains = "waldCI",
@@ -220,6 +216,14 @@ setClass(
 ```
 
 ```{r}
+#' Create a bootstrap Wald confidence interval
+#'
+#' @param statistic Function used to calculate the statistic.
+#' @param data Original data.
+#' @param reps Number of bootstrap repetitions.
+#' @param level Confidence level.
+#' @param compute Computational method, either "serial" or "parallel".
+#' @return A `bootstrapWaldCI` object.
 makeBootstrapCI <- function(statistic,
                             data,
                             reps = 1000,
@@ -253,6 +257,10 @@ makeBootstrapCI <- function(statistic,
 ```
 
 ```{r}
+#' Re-run the bootstrap for a bootstrapWaldCI object
+#'
+#' @param object A `bootstrapWaldCI` object.
+#' @return A new `bootstrapWaldCI` object with fresh bootstrap values.
 rebootstrap <- function(object) {
 
   stopifnot(is(object, "bootstrapWaldCI"))
@@ -310,11 +318,15 @@ data.frame(
 )
 ```
 
-In this Windows environment, the serial method performed better for this task. Its elapsed time was 6.09 seconds, compared with 24.37 seconds for the parallel method.
+In this Windows environment, the serial method performed better for this task, while the parallel method was relatively slower.
 
 **c.**
 
 ```{r}
+#' Extract the displacement coefficient from a linear model
+#'
+#' @param data A data frame containing `mpg`, `cyl`, `disp`, and `wt`.
+#' @return The estimated coefficient of `disp` from the fitted model.
 dispCoef <- function(data) {
 
   model <- lm(
@@ -377,7 +389,7 @@ data.frame(
 )
 ```
 
-In this run, the parallel method was slightly faster than the serial method, with elapsed times of 0.69 and 0.72 seconds, respectively. However, the difference was minimal and may vary across runs because of system conditions and parallel-processing overhead.
+In this run, the parallel method was slightly faster than the serial method. However, the difference was small and may vary across runs.
 
 ## **Problem 3 - Large data**
 
@@ -406,6 +418,10 @@ country_names <- unique(model_data$country)
 ```
 
 ```{r}
+#' Fit a mixed-effects logistic model for one country
+#'
+#' @param country_name Name of the country to fit the model for.
+#' @return A list containing the fitted model and its timing.
 fit_country_model <- function(country_name) {
 
   country_data <- model_data %>%
@@ -431,6 +447,7 @@ fit_country_model <- function(country_name) {
 ```
 
 ```{r}
+#| cache: true
 model_results <- lapply(
   country_names,
   fit_country_model
@@ -527,6 +544,7 @@ plan(
 ```
 
 ```{r}
+#| cache: true
 country_data_list <- split(
   model_data,
   model_data$country
@@ -588,4 +606,4 @@ comparison <- data.frame(
 comparison
 ```
 
-The parallel implementation reduced the total running time of the six models. The serial models required approximately 912.62 seconds in total, whereas the parallel implementation required 509.2 seconds. The coefficient comparison shows that the serial and parallel estimates were identical for all six countries, with differences equal to zero.
+The parallel implementation reduced the total running time of the six models. The coefficient comparison shows that the serial and parallel estimates were identical for all six countries, with differences equal to zero.
